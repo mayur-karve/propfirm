@@ -4,10 +4,31 @@
  * No top-level fs — safe to import from Next.js API routes.
  */
 
+import { salePriceOf } from './plan-price.mjs';
+import { exactFirmName } from './firm-identity.mjs';
+
+/**
+ * Rename aliases only. Never map a longer distinct name onto a shorter one
+ * (Tradeify 247 must stay Tradeify 247, not Tradeify).
+ */
 export const FIRM_NAME_MAP = {
   FundedNext: 'FundedNext Futures',
   YRM: 'YRM Prop',
+  TradersLaunch: 'Traders Launch',
+  'Blue Guardian Futures': 'Blue Guardian',
+  'The Trading Pit Futures': 'The Trading Pit',
+  'Purdia Capital': 'Purdia',
+  'FTMO Futures': 'FTMO',
+  Blusky: 'BluSky',
+  BLUSKY: 'BluSky',
+  FXIFY: 'FXIFY Futures',
 };
+
+export function resolveFirmName(raw) {
+  const name = exactFirmName(raw);
+  if (!name) return '';
+  return FIRM_NAME_MAP[name] || name;
+}
 
 export const CORE_HEADERS = [
   'Firm',
@@ -32,7 +53,50 @@ export const EXTENDED_HEADERS = [
   'News Trading',
   'List Price',
   'Discount %',
+  'Price Note',
+  'Info',
 ];
+
+/** Firms tab — extra columns after Offer are optional. */
+export const FIRMS_META_HEADERS = [
+  'Firm',
+  'Affiliate Link',
+  'Last Verified',
+  'Verified By',
+  'isPopular',
+  'Max Allocation',
+  'Rating',
+  'Reviews',
+  'Offer',
+  'Country',
+  'Years',
+  'Assets',
+  'Platforms',
+];
+
+const COUNTRY_PARSE = {
+  US: 'US',
+  USA: 'US',
+  'UNITED STATES': 'US',
+  AE: 'AE',
+  UAE: 'AE',
+  'UNITED ARAB EMIRATES': 'AE',
+  CY: 'CY',
+  CYPRUS: 'CY',
+  CZ: 'CZ',
+  CZECHIA: 'CZ',
+  'CZECH REPUBLIC': 'CZ',
+  GB: 'GB',
+  UK: 'GB',
+  'UNITED KINGDOM': 'GB',
+  CA: 'CA',
+  CANADA: 'CA',
+  AU: 'AU',
+  AUSTRALIA: 'AU',
+  LC: 'LC',
+  'SAINT LUCIA': 'LC',
+  'ST LUCIA': 'LC',
+};
 
 export const ACCOUNT_CATEGORIES = new Set(['Challenge', 'S2F']);
 export const NEWS_TRADING_VALUES = new Set(['both', 'eval', 'none']);
@@ -70,8 +134,25 @@ export function parseOptionalNumber(raw) {
   return m ? Number(m[1]) : null;
 }
 
+export function parsePromoCode(raw) {
+  const s = String(raw || '').trim();
+  if (s === '-' || s === '—') return '-';
+  if (!s || /^none$/i.test(s)) return 'KAGE';
+  return s;
+}
+
+export function normalizeNewsTrading(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  if (NEWS_TRADING_VALUES.has(s)) return s;
+  if (/^(both|allowed|yes|all|any)$/.test(s)) return 'both';
+  if (/^eval(uation)?(\s*only)?$/.test(s)) return 'eval';
+  if (/^(none|no|n\/a|forbidden|prohibited|not allowed)$/.test(s)) return 'none';
+  return '';
+}
+
 export function inferAccountCategory(planType, profitTarget, explicit) {
-  if (explicit) return explicit;
+  if (explicit && ACCOUNT_CATEGORIES.has(explicit)) return explicit;
   const t = `${planType} ${profitTarget}`.toLowerCase();
   if (
     /direct|lightning|instant|s2f|straight to funded|express to live/.test(t) ||
@@ -165,6 +246,123 @@ function headerIndex(headers) {
   return map;
 }
 
+function parseBoolCell(raw) {
+  const s = String(raw || '').trim();
+  if (/^(true|yes|1|on|y)$/i.test(s)) return true;
+  if (/^(false|no|0|off|n)$/i.test(s)) return false;
+  return undefined;
+}
+
+function parseEnabledCell(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return undefined;
+  if (/^(false|no|0|off|n|disabled|hide|hidden)$/.test(s)) return false;
+  if (/^(true|yes|1|on|y|enabled|live|show)$/.test(s)) return true;
+  return undefined;
+}
+
+/** Blank = auto (coming soon only when the firm has no plans). */
+function parseComingSoonCell(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return undefined;
+  if (/^(false|no|0|off|n|live|ready|active)$/.test(s)) return false;
+  if (/^(true|yes|1|on|y|soon|coming soon)$/.test(s)) return true;
+  return undefined;
+}
+
+function parseLogoCell(raw) {
+  const s = String(raw || '').trim();
+  if (/^https?:\/\//i.test(s)) return s;
+  return '';
+}
+
+function parseNumberCell(raw) {
+  const s = String(raw || '')
+    .trim()
+    .replace(/,/g, '');
+  if (!s) return undefined;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+function parseListCell(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s === '—' || s === '-') return [];
+  return s
+    .split(/[,;]+/)
+    .map(v => v.trim())
+    .filter(Boolean);
+}
+
+function parseCountryCell(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return undefined;
+  return COUNTRY_PARSE[s.toUpperCase()] || (s.length === 2 ? s.toUpperCase() : undefined);
+}
+
+function parseYearsCell(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return {};
+  const m = s.match(/(\d+(?:\.\d+)?)/);
+  if (!m) return { years: 0, yearsLabel: s };
+  return { years: Number(m[1]), yearsLabel: s };
+}
+
+function colAny(cols, idxMap, names, fallbackIdx) {
+  for (const name of names) {
+    if (idxMap.has(name)) return col(cols, idxMap, name, fallbackIdx);
+  }
+  return col(cols, idxMap, names[0], fallbackIdx);
+}
+
+/** Header-driven Firms tab. Unknown extra columns are ignored. */
+export function parseFirmsMetaTsv(text) {
+  const lines = String(text || '')
+    .split(/\r?\n/)
+    .filter(l => l.trim());
+  const map = new Map();
+  if (lines.length < 2) return map;
+  const headers = lines[0].split('\t').map(h => h.trim());
+  const idxMap = headerIndex(headers);
+  for (let i = 1; i < lines.length; i += 1) {
+    const cols = lines[i].split('\t');
+    const firm = col(cols, idxMap, 'Firm', 0);
+    if (!firm) continue;
+    const name = resolveFirmName(firm);
+    const isPopular = parseBoolCell(col(cols, idxMap, 'isPopular', 4));
+    const maxAlloc = col(cols, idxMap, 'Max Allocation', 5);
+    const rating = parseNumberCell(col(cols, idxMap, 'Rating', 6));
+    const reviews = parseNumberCell(col(cols, idxMap, 'Reviews', 7));
+    const countryCode = parseCountryCell(colAny(cols, idxMap, ['Country', 'Country Code'], 9));
+    const yearsMeta = parseYearsCell(colAny(cols, idxMap, ['Years', 'Years in operation'], 10));
+    const assets = parseListCell(col(cols, idxMap, 'Assets', 11));
+    const platforms = parseListCell(col(cols, idxMap, 'Platforms', 12));
+    const enabled = parseEnabledCell(colAny(cols, idxMap, ['Enabled', 'Live', 'Active', 'Show'], 13));
+    const logo = parseLogoCell(colAny(cols, idxMap, ['Logo', 'Logo URL', 'Image'], 14));
+    const comingSoon = parseComingSoonCell(
+      colAny(cols, idxMap, ['Coming Soon', 'ComingSoon', 'comingSoon'], 15)
+    );
+    map.set(name, {
+      affiliateLink: col(cols, idxMap, 'Affiliate Link', 1) || undefined,
+      lastVerified: col(cols, idxMap, 'Last Verified', 2) || undefined,
+      verifiedBy: col(cols, idxMap, 'Verified By', 3) || undefined,
+      ...(typeof isPopular === 'boolean' ? { isPopular } : {}),
+      ...(maxAlloc ? { maxAlloc } : {}),
+      ...(typeof rating === 'number' ? { rating } : {}),
+      ...(typeof reviews === 'number' ? { reviews } : {}),
+      ...(col(cols, idxMap, 'Offer') ? { discount: col(cols, idxMap, 'Offer') } : {}),
+      ...(countryCode ? { countryCode } : {}),
+      ...(typeof yearsMeta.years === 'number' ? yearsMeta : {}),
+      ...(assets.length ? { assets } : {}),
+      ...(platforms.length ? { platforms } : {}),
+      ...(typeof enabled === 'boolean' ? { enabled } : {}),
+      ...(logo ? { logo } : {}),
+      ...(typeof comingSoon === 'boolean' ? { comingSoon } : {}),
+    });
+  }
+  return map;
+}
+
 function col(cols, idxMap, name, fallbackIdx) {
   const idx = idxMap.has(name) ? idxMap.get(name) : fallbackIdx;
   if (idx == null || idx >= cols.length) return '';
@@ -196,7 +394,7 @@ export function parseTsv(text, { fileLabel = 'firm-plans.tsv' } = {}) {
     const row = {
       line: i + 1,
       firmRaw,
-      firmName: FIRM_NAME_MAP[firmRaw] || firmRaw,
+      firmName: resolveFirmName(firmRaw),
       planType,
       accountSize: col(cols, idxMap, 'Account Size', 2),
       drawdownType: col(cols, idxMap, 'Drawdown Type', 3),
@@ -208,13 +406,15 @@ export function parseTsv(text, { fileLabel = 'firm-plans.tsv' } = {}) {
       payoutFreq: col(cols, idxMap, 'Payout Freq.', 9),
       profitSplit: col(cols, idxMap, 'Profit Split', 10),
       price: col(cols, idxMap, 'Price', 11),
-      promoCode: col(cols, idxMap, 'Promo CODE', 12) || 'KAGE',
+      promoCode: parsePromoCode(col(cols, idxMap, 'Promo CODE', 12)),
       accountCategory: col(cols, idxMap, 'Account Category'),
       minTradingDays: col(cols, idxMap, 'Min Trading Days'),
       dailyDrawdown: col(cols, idxMap, 'Daily Drawdown'),
-      newsTrading: col(cols, idxMap, 'News Trading'),
+      newsTrading: normalizeNewsTrading(col(cols, idxMap, 'News Trading')),
       listPrice: col(cols, idxMap, 'List Price'),
       discountPct: col(cols, idxMap, 'Discount %'),
+      priceNote: col(cols, idxMap, 'Price Note'),
+      info: col(cols, idxMap, 'Info'),
     };
 
     row.accountCategory = inferAccountCategory(
@@ -243,11 +443,29 @@ export function validateFirmPlans({ headers, rows, fileLabel }) {
     if (!row.accountSize) errors.push(`${prefix}: Account Size is required`);
     if (!row.drawdownType) errors.push(`${prefix}: Drawdown Type is required`);
     if (!row.profitSplit) errors.push(`${prefix}: Profit Split is required`);
-    if (!row.price) errors.push(`${prefix}: Price is required`);
 
     const price = parsePrice(row.price);
-    if (!price.price || price.price <= 0) {
-      errors.push(`${prefix}: Price must parse to a number greater than 0`);
+    const listPrice = row.listPrice ? parsePrice(row.listPrice).price : price.priceWas;
+    const discountPct = row.discountPct ? parseOptionalNumber(row.discountPct) : null;
+    const canCompute = Boolean(listPrice > 0 && discountPct != null && discountPct >= 0 && discountPct <= 100);
+    const sale = salePriceOf({
+      listPrice,
+      priceWas: listPrice,
+      discountPct,
+      price: price.price,
+    });
+
+    if (row.discountPct && (discountPct == null || discountPct < 0 || discountPct > 100)) {
+      warnings.push(`${prefix}: Discount % must be between 0 and 100 — ignored`);
+    }
+    if (row.discountPct && !(listPrice > 0) && (!price.price || price.price <= 0)) {
+      errors.push(`${prefix}: Discount % needs List Price so the site can compute the sale`);
+    }
+    if (!canCompute && (!price.price || price.price <= 0)) {
+      errors.push(`${prefix}: set List Price + Discount %, or Price`);
+    }
+    if (canCompute && (!sale || sale <= 0)) {
+      errors.push(`${prefix}: List Price × Discount % must produce a sale greater than 0`);
     }
 
     const split = parseProfitSplit(row.profitSplit);
@@ -256,18 +474,13 @@ export function validateFirmPlans({ headers, rows, fileLabel }) {
     }
 
     if (row.accountCategory && !ACCOUNT_CATEGORIES.has(row.accountCategory)) {
-      errors.push(`${prefix}: Account Category must be Challenge or S2F`);
+      warnings.push(`${prefix}: Account Category must be Challenge or S2F — inferred from plan type`);
+      row.accountCategory = inferAccountCategory(row.planType, row.profitTarget, null);
     }
 
     if (row.newsTrading && !NEWS_TRADING_VALUES.has(row.newsTrading.toLowerCase())) {
-      errors.push(`${prefix}: News Trading must be both, eval, or none`);
-    }
-
-    if (row.discountPct) {
-      const d = parseOptionalNumber(row.discountPct);
-      if (d == null || d < 0 || d > 100) {
-        errors.push(`${prefix}: Discount % must be between 0 and 100`);
-      }
+      warnings.push(`${prefix}: News Trading must be both, eval, or none — ignored`);
+      row.newsTrading = '';
     }
 
     if (row.minTradingDays) {
@@ -320,6 +533,12 @@ export function rowToPlan(row) {
   const steps = inferSteps(row.planType, row.profitTarget);
   const listPrice = row.listPrice ? parsePrice(row.listPrice).price : price.priceWas;
   const discountPct = row.discountPct ? parseOptionalNumber(row.discountPct) : null;
+  const sale = salePriceOf({
+    listPrice,
+    priceWas: listPrice,
+    discountPct,
+    price: price.price,
+  });
 
   let maxLoss = row.maxDrawdown;
   if (/^\$?\d+$/.test(maxLoss.replace(/,/g, ''))) {
@@ -335,6 +554,8 @@ export function rowToPlan(row) {
   const hasDaily = Boolean(String(row.dailyDrawdown || '').trim());
   const hasMinDays = Boolean(String(row.minTradingDays || '').trim());
   const hasNews = Boolean(String(row.newsTrading || '').trim());
+  const priceNote = String(row.priceNote || '').trim();
+  const info = String(row.info || '').trim();
   const dailyDrawdown = hasDaily ? parseMoney(row.dailyDrawdown) : undefined;
   const minTradingDays = hasMinDays ? parseOptionalNumber(row.minTradingDays) : undefined;
   const newsTrading = hasNews ? row.newsTrading.toLowerCase() : undefined;
@@ -362,21 +583,20 @@ export function rowToPlan(row) {
       ...(hasNews ? { newsTrading } : {}),
       ...(listPrice ? { listPrice } : {}),
       ...(discountPct != null ? { discountPct } : {}),
+      ...(priceNote ? { priceNote } : {}),
+      ...(info ? { info } : {}),
       maxPayout: '—',
       minPayout: '—',
       consistencyEval: cons.eval,
       consistencyFunded: cons.funded,
       payoutFreq: row.payoutFreq,
-      loyaltyPts: Math.round((price.price || 0) * 1.2),
+      loyaltyPts: Math.round((sale || 0) * 1.2),
       popularity: 1000,
-      price: price.price,
+      price: sale,
       priceWas: listPrice || price.priceWas,
       priceType: price.priceType,
-      promoCode: row.promoCode || 'KAGE',
-      discount:
-        (listPrice && listPrice > price.price) || (price.priceWas && price.priceWas > price.price)
-          ? 'Promo price with KAGE'
-          : 'KAGE',
+      promoCode: parsePromoCode(row.promoCode),
+      discount: listPrice && listPrice > sale ? 'Promo price with KAGE' : 'KAGE',
     },
   };
 }

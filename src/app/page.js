@@ -1,30 +1,5 @@
-import AnnouncementBar from '@/components/AnnouncementBar';
-import Navbar from '@/components/Navbar';
-import Hero from '@/components/Hero';
-import CategoryNav from '@/components/CategoryNav';
-import FirmGrid from '@/components/FirmGrid';
-import Features from '@/components/Features';
-import Community from '@/components/Community';
-import Newsletter from '@/components/Newsletter';
-import Footer from '@/components/Footer';
-
-export const metadata = {
-  title: 'Prop Firm Match | Compare the Best Prop Trading Firms of 2026',
-  description: 'Trusted platform to compare prop trading firms using verified data and insights. Find the best Forex, Futures, and Crypto challenges.',
-};
+import { redirect } from 'next/navigation';
 
 export default function Home() {
-  return (
-    <main className="main-container">
-      <AnnouncementBar />
-      <Navbar />
-      <Hero />
-      <CategoryNav />
-      <FirmGrid />
-      <Features />
-      <Community />
-      <Newsletter />
-      <Footer />
-    </main>
-  );
+  redirect('/challenges');
 }

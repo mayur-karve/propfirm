@@ -3,6 +3,7 @@
 import Image from 'next/image';
 import { useMemo, useState, useCallback } from 'react';
 import { firms } from '@/data/firms';
+import { firmLogo } from '@/lib/firmLogos';
 import './FirmCompareDemo.css';
 
 const MAX_FAVORITES = 5;
@@ -68,8 +69,8 @@ function YearsRing({ years, label, ringId }) {
       <svg className="cmp-years__svg" width="56" height="56" viewBox="0 0 56 56" aria-hidden>
         <defs>
           <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#38bdf8" />
-            <stop offset="45%" stopColor="#60a5fa" />
+            <stop offset="0%" stopColor="#60a5fa" />
+            <stop offset="45%" stopColor="#818cf8" />
             <stop offset="100%" stopColor="#818cf8" />
           </linearGradient>
         </defs>
@@ -480,7 +481,7 @@ export default function FirmCompareDemo() {
                       <td className="cmp-td cmp-td--firm">
                         <div className="cmp-firm">
                           <div className="cmp-firm__logo">
-                            <Image src={f.logo} alt={`${f.name} logo`} width={52} height={52} />
+                            <Image src={firmLogo(f.name, f.logo)} alt={`${f.name} logo`} width={52} height={52} />
                           </div>
                           <div className="cmp-firm__meta">
                             <div className="cmp-firm__title-row">
